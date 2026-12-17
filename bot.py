@@ -19,25 +19,31 @@ MUESTRAS = Path("videos/muestras")
 COMPLETOS = Path("videos/completos")
 
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    archivos = sorted(
-        p for p in MUESTRAS.glob("*")
-        if p.suffix.lower() in [".mp4", ".mov", ".mkv"]
+def obtener_videos():
+    return sorted(
+        p for p in MUESTRAS.iterdir()
+        if p.is_file() and p.suffix.lower() in [".mp4", ".mov", ".mkv"]
     )
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    archivos = obtener_videos()
 
     if not archivos:
         await update.message.reply_text("No hay muestras disponibles.")
         return
 
+    context.bot_data["videos"] = archivos
+
     await update.message.reply_text(
-        f"Bienvenido al catálogo. Hay {len(archivos)} videos disponibles."
+        f"Bienvenido a Videos VIP. Hay {len(archivos)} videos disponibles."
     )
 
-    for archivo in archivos:
+    for indice, archivo in enumerate(archivos):
         teclado = InlineKeyboardMarkup([[
             InlineKeyboardButton(
                 "Solicitar video completo",
-                callback_data=f"solicitar:{archivo.name}"
+                callback_data=f"solicitar:{indice}"
             )
         ]])
 
@@ -45,66 +51,49 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await context.bot.send_video(
                 chat_id=update.effective_chat.id,
                 video=video,
-                caption=archivo.stem.replace("_", " "),
+                caption=f"Video {indice + 1}",
                 reply_markup=teclado
             )
-
-
-async def prueba(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID:
-        await update.message.reply_text("No tienes permiso.")
-        return
-
-    teclado = InlineKeyboardMarkup([[
-        InlineKeyboardButton("Aprobar", callback_data="prueba"),
-        InlineKeyboardButton("Rechazar", callback_data="prueba")
-    ]])
-
-    await update.message.reply_text(
-        "Prueba de botones:",
-        reply_markup=teclado
-    )
 
 
 async def botones(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
 
-    if not query.data.startswith("solicitar:"):
+    accion, identificador = query.data.split(":", 1)
+    indice = int(identificador)
+
+    archivos = context.bot_data.get("videos", [])
+
+    if indice < 0 or indice >= len(archivos):
+        await query.message.reply_text("Catálogo actualizado. Envía /start.")
         return
 
-    nombre = query.data.split(":", 1)[1]
+    nombre = archivos[indice].name
     original = COMPLETOS / nombre
 
     if not original.is_file():
-        await query.message.reply_text(
-            "Este video no está disponible."
-        )
+        await query.message.reply_text("Video completo no disponible.")
         return
 
     usuario = query.from_user
 
-    if ADMIN_ID:
-        teclado = InlineKeyboardMarkup([[
-            InlineKeyboardButton(
-                "Aprobar",
-                callback_data=f"aprobar:{usuario.id}:{nombre}"
-            ),
-            InlineKeyboardButton(
-                "Rechazar",
-                callback_data=f"rechazar:{usuario.id}:{nombre}"
-            )
-        ]])
-
-        await context.bot.send_message(
-            chat_id=ADMIN_ID,
-            text=(
-                f"Nueva solicitud de @{usuario.username or 'usuario'}\n"
-                f"ID: {usuario.id}\n"
-                f"Video: {nombre}"
-            ),
-            reply_markup=teclado
+    teclado = InlineKeyboardMarkup([[
+        InlineKeyboardButton(
+            "Aprobar",
+            callback_data=f"aprobar:{usuario.id}:{indice}"
+        ),
+        InlineKeyboardButton(
+            "Rechazar",
+            callback_data=f"rechazar:{usuario.id}:{indice}"
         )
+    ]])
+
+    await context.bot.send_message(
+        chat_id=ADMIN_ID,
+        text=f"Nueva solicitud\nUsuario: {usuario.id}\nVideo: {indice + 1}",
+        reply_markup=teclado
+    )
 
     await query.message.reply_text(
         "Solicitud enviada. Espera la respuesta."
@@ -119,12 +108,9 @@ async def administrar(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.message.reply_text("No tienes permiso.")
         return
 
-    if query.data == "prueba":
-        await query.edit_message_text("Los botones funcionan correctamente.")
-        return
-
-    accion, usuario_id, nombre = query.data.split(":", 2)
+    accion, usuario_id, identificador = query.data.split(":")
     usuario_id = int(usuario_id)
+    indice = int(identificador)
 
     if accion == "rechazar":
         await context.bot.send_message(
@@ -140,25 +126,17 @@ async def administrar(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def main():
-    if not TOKEN:
-        raise RuntimeError("Falta BOT_TOKEN en .env")
-
-    if not ADMIN_ID:
-        raise RuntimeError("Falta ADMIN_CHAT_ID en .env")
+    if not TOKEN or not ADMIN_ID:
+        raise RuntimeError("Revisa BOT_TOKEN y ADMIN_CHAT_ID en .env")
 
     app = Application.builder().token(TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("prueba", prueba))
-
     app.add_handler(CallbackQueryHandler(
-        administrar,
-        pattern=r"^(aprobar|rechazar|prueba)"
+        administrar, pattern=r"^(aprobar|rechazar):"
     ))
-
     app.add_handler(CallbackQueryHandler(
-        botones,
-        pattern=r"^solicitar:"
+        botones, pattern=r"^solicitar:"
     ))
 
     print("Bot de catálogo iniciado.")
@@ -167,3 +145,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
